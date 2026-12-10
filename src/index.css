@@ -1,0 +1,191 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-base: #f2f5f3;
+  --bg-card: #ffffff;
+  --bg-subtle: rgba(15, 23, 42, 0.045);
+  --border-card: rgba(15, 23, 42, 0.09);
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --accent-green: #22c55e;
+}
+
+html.dark {
+  --bg-base: #111312;
+  --bg-card: #1b1e1d;
+  --bg-subtle: rgba(255, 255, 255, 0.055);
+  --border-card: rgba(255, 255, 255, 0.08);
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --accent-green: #69e761;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-base);
+    color: var(--text-main);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Plus Jakarta Sans', 'Manrope', sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-num {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.safe-top {
+  padding-top: max(14px, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+.hero-gradient {
+  background: linear-gradient(180deg, #27a440 0%, #1d7b31 58%, #f2f5f3 100%);
+}
+
+html.dark .hero-gradient {
+  background: linear-gradient(180deg, #2f9e44 0%, #1f6b30 55%, #111312 100%);
+}
+
+.glass-macro {
+  background: rgba(12, 42, 20, 0.56);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
+}
+
+html.dark .glass-macro {
+  background: rgba(20, 25, 23, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.app-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 20px;
+}
+
+.app-surface-subtle {
+  background-color: var(--bg-subtle);
+}
+
+.dock-bar {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+}
+
+html.dark .dock-bar {
+  background: rgba(22, 26, 25, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+/* Stacked meal plan cards */
+.plan-stack-wrap {
+  position: relative;
+  padding-bottom: 24px;
+  touch-action: pan-y;
+}
+.plan-stack-back-1 {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 11px;
+  height: 52px;
+  border-radius: 20px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-card);
+  opacity: 0.8;
+  transform: scale(0.96);
+  z-index: 1;
+  pointer-events: none;
+}
+.plan-stack-back-2 {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 2px;
+  height: 52px;
+  border-radius: 20px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-card);
+  opacity: 0.45;
+  transform: scale(0.92);
+  z-index: 0;
+  pointer-events: none;
+}
+.plan-stack-front {
+  position: relative;
+  z-index: 2;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+}
+
+input[type="range"] {
+  accent-color: #22c55e;
+}
+html.dark input[type="range"] {
+  accent-color: #69e761;
+}
+
+#doctorPrintArea {
+  display: none;
+}
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+  }
+  body > *:not(#root) {
+    display: none !important;
+  }
+  #root > *:not(#doctorPrintArea) {
+    display: none !important;
+  }
+  #doctorPrintArea {
+    display: block !important;
+    color: #0f172a;
+    padding: 16px;
+  }
+  #doctorPrintArea table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+  #doctorPrintArea th,
+  #doctorPrintArea td {
+    border: 1px solid #cbd5e1;
+    padding: 5px 7px;
+    text-align: left;
+  }
+  #doctorPrintArea th {
+    background: #f1f5f9;
+    font-weight: 700;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

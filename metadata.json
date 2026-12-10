@@ -1,0 +1,6 @@
+{
+  "name": "NutriCalc AI",
+  "description": "Персональный дневник питания, витаминов, приёма препаратов и здоровья с поддержкой PWA, уведомлений и синхронизации с «Здоровье».",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1030 @@
+/**
+ * NutriCalc AI v3.0 — Надёжный серверный Backend API
+ * Особенности: LockService от гонок записи, пакетные addRows / syncBatch,
+ * идемпотентность по id, параллельный поиск фото (fetchAll + CacheService),
+ * масштабируемая выгрузка истории и авто-миграция листов/столбцов.
+ */
+
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-1.5-flash'
+];
+
+const SHEETS_CONFIG = {
+  Profile: ['key', 'value'],
+  Diary: [
+    'id', 'date', 'time', 'meal_type', 'name', 'grams',
+    'kcal', 'protein', 'fat', 'carbs', 'fiber',
+    'vit_c', 'vit_d', 'vit_b12', 'iron', 'magnesium', 'calcium', 'potassium', 'omega3',
+    'vit_a', 'vit_e', 'vit_k', 'vit_b1', 'vit_b2', 'vit_b6', 'vit_b9',
+    'zinc', 'selenium', 'iodine', 'sodium', 'sugar',
+    'entry_kind', 'notes'
+  ],
+  Water: ['id', 'date', 'time', 'ml', 'drink_type'],
+  Health: [
+    'id', 'date', 'time', 'steps', 'blood_sugar', 'sugar_context',
+    'bp_sys', 'bp_dia', 'pulse', 'arm', 'weight',
+    'shoulders', 'waist', 'hips', 'notes'
+  ],
+  Medications: [
+    'id', 'name', 'dosage', 'daily_norm', 'times_json', 'form', 'active',
+    'schedule_type', 'days_of_week', 'start_date', 'end_date', 'notes'
+  ],
+  MedicationLogs: [
+    'id', 'med_id', 'med_name', 'dosage', 'date', 'scheduled_time', 'actual_time', 'status', 'notes'
+  ],
+  Recipes: [
+    'id', 'title', 'servings', 'kcal', 'protein', 'fat', 'carbs',
+    'ingredients_json', 'instructions', 'micros_json', 'tags', 'image_url'
+  ],
+  MealPlan: [
+    'id', 'day', 'meal_type', 'dish_name', 'portions',
+    'kcal_per_portion', 'ingredients_json', 'image_url'
+  ],
+  ShoppingList: ['id', 'name', 'amount', 'category', 'checked'],
+  Products: [
+    'id', 'name', 'brand', 'category', 'kcal_100', 'protein_100',
+    'fat_100', 'carbs_100', 'fiber_100', 'ingredients', 'ai_verdict', 'micros_json'
+  ],
+  Reports: [
+    'id', 'date', 'period', 'score', 'title',
+    'summary_text', 'recommendations_json', 'deficits_json'
+  ]
+};
+
+const TEXT_FORMAT_HEADERS = [
+  'date', 'time', 'id', 'scheduled_time', 'actual_time',
+  'times_json', 'start_date', 'end_date', 'days_of_week'
+];
+
+const DATE_HEADERS = ['date', 'start_date', 'end_date'];
+const TIME_HEADERS = ['time', 'scheduled_time', 'actual_time'];
+
+const PEVZNER_DIETS = {
+  'none': 'Стандартное сбалансированное питание (без лечебного стола)',
+  '1': 'Стол №1 — язва желудка и 12-перстной кишки, гастрит с повышенной кислотностью (щадящая пища на пару/варка, без острого, грубой клетчатки и кислых продуктов)',
+  '1a': 'Стол №1а — обострение язвы и гастрита (максимально протёртая, слизистая и жидкая пища)',
+  '1b': 'Стол №1б — затухающее обострение язвы (пюреобразные, кашицеобразные блюда, паровые суфле)',
+  '2': 'Стол №2 — гастрит с пониженной кислотностью, хронический колит (умеренная стимуляция секреции, тушение, запекание без грубой корки)',
+  '3': 'Стол №3 — хронические запоры (продукты, богатые растительной клетчаткой, овощи, фрукты, кисломолочные напитки, цельнозерновые крупы)',
+  '4': 'Стол №4 — острые заболевания кишечника с диареей (ограничение жиров, сахара, молока; протёртые каши на воде, кисели, нежирные бульоны)',
+  '5': 'Стол №5 — заболевания печени, желчного пузыря и желчевыводящих путей (исключение жареного, жирного, копчёностей; варка и запекание)',
+  '5p': 'Стол №5п — хронический панкреатит (дробное питание, повышенный белок, минимум жиров и простых сахаров)',
+  '6': 'Стол №6 — подагра и мочекаменная болезнь с уратами (исключение субпродуктов, красного мяса, наваристых бульонов, щавеля; щелочное питьё)',
+  '7': 'Стол №7 — хронические заболевания почек (ограничение соли, контроль белка и жидкости)',
+  '8': 'Стол №8 — избыточный вес и ожирение (умеренный дефицит калорий, минимум простых углеводов и животных жиров, больше овощей и белка)',
+  '9': 'Стол №9 — сахарный диабет (исключение добавленного сахара, контроль гликемического индекса и быстрых углеводов)',
+  '10': 'Стол №10 — заболевания сердечно-сосудистой системы (ограничение соли, животных жиров, крепкого кофе; акцент на калий и магний)',
+  '11': 'Стол №11 — восстановление после истощения, травм, операций и туберкулёза (повышенная калорийность, белок, витамины и минералы)',
+  '12': 'Стол №12 — функциональные расстройства нервной системы (богатый витаминами группы B, магнием и фосфором рацион без стимуляторов)',
+  '13': 'Стол №13 — острые инфекционные заболевания (лёгкая полужидкая пища, обильное витаминное питьё)',
+  '14': 'Стол №14 — фосфатурия, мочекаменная болезнь с фосфатами (ограничение кальция и молочных продуктов, подкисляющая пища)',
+  '15': 'Стол №15 — общий физиологически полноценный рацион (переход к обычному питанию без острых и трудноперевариваемых блюд)'
+};
+
+const MICRO_NORMS = [
+  { key: 'fiber', label: 'Клетчатка', unit: 'г', goal: 30 },
+  { key: 'vit_a', label: 'Витамин A', unit: 'мкг', goal: 900 },
+  { key: 'vit_c', label: 'Витамин C', unit: 'мг', goal: 90 },
+  { key: 'vit_d', label: 'Витамин D', unit: 'мкг', goal: 15 },
+  { key: 'vit_e', label: 'Витамин E', unit: 'мг', goal: 15 },
+  { key: 'vit_k', label: 'Витамин K', unit: 'мкг', goal: 120 },
+  { key: 'vit_b1', label: 'Витамин B1', unit: 'мг', goal: 1.2 },
+  { key: 'vit_b2', label: 'Витамин B2', unit: 'мг', goal: 1.3 },
+  { key: 'vit_b6', label: 'Витамин B6', unit: 'мг', goal: 1.7 },
+  { key: 'vit_b9', label: 'Фолаты (B9)', unit: 'мкг', goal: 400 },
+  { key: 'vit_b12', label: 'Витамин B12', unit: 'мкг', goal: 2.4 },
+  { key: 'iron', label: 'Железо', unit: 'мг', goal: 10 },
+  { key: 'magnesium', label: 'Магний', unit: 'мг', goal: 400 },
+  { key: 'calcium', label: 'Кальций', unit: 'мг', goal: 1000 },
+  { key: 'potassium', label: 'Калий', unit: 'мг', goal: 3500 },
+  { key: 'zinc', label: 'Цинк', unit: 'мг', goal: 11 },
+  { key: 'selenium', label: 'Селен', unit: 'мкг', goal: 55 },
+  { key: 'iodine', label: 'Йод', unit: 'мкг', goal: 150 },
+  { key: 'omega3', label: 'Омега-3', unit: 'г', goal: 1.6 }
+];
+
+/**
+ * Эксклюзивная блокировка скрипта на время операций записи
+ */
+function withScriptLock(fn) {
+  const lock = LockService.getScriptLock();
+  const acquired = lock.tryLock(15000);
+  if (!acquired) {
+    throw new Error('Сервер занят параллельным сохранением, повторите через пару секунд');
+  }
+  try {
+    const res = fn();
+    SpreadsheetApp.flush();
+    return res;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Создание или обновление структуры одного листа и его заголовков
+ */
+function ensureSheet(ss, sheetName) {
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+  const targetHeaders = SHEETS_CONFIG[sheetName];
+  if (!targetHeaders) return sheet;
+
+  if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    sheet.clearContents();
+    sheet.appendRow(targetHeaders);
+    sheet.getRange(1, 1, 1, targetHeaders.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  } else {
+    const currentLastCol = sheet.getLastColumn();
+    const existingHeaders = sheet.getRange(1, 1, 1, currentLastCol)
+      .getValues()[0]
+      .map(h => String(h).trim());
+
+    targetHeaders.forEach(h => {
+      if (existingHeaders.indexOf(h) === -1) {
+        const newCol = sheet.getLastColumn() + 1;
+        sheet.getRange(1, newCol).setValue(h).setFontWeight('bold');
+        existingHeaders.push(h);
+      }
+    });
+  }
+  return sheet;
+}
+
+/**
+ * Автоматическая проверка всех листов и столбцов
+ */
+function ensureDatabaseSchema(ss) {
+  Object.keys(SHEETS_CONFIG).forEach(sheetName => ensureSheet(ss, sheetName));
+}
+
+/**
+ * Инициализация БД и значений профиля по умолчанию
+ */
+function setupDatabase() {
+  return withScriptLock(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    ensureDatabaseSchema(ss);
+
+    const profileSheet = ss.getSheetByName('Profile');
+    const existingProfile = sheetToKeyValue(profileSheet);
+    const defaults = [
+      ['gender', 'male'],
+      ['age', '30'],
+      ['height', '178'],
+      ['weight', '75'],
+      ['activity', '1.375'],
+      ['goal', 'maintain'],
+      ['kcal_goal', '2365'],
+      ['protein_goal', '177'],
+      ['fat_goal', '79'],
+      ['carbs_goal', '237'],
+      ['water_goal', '2200'],
+      ['family_size', '3'],
+      ['family_preferences', 'Сбалансированное питание, понятные домашние блюда'],
+      ['pevzner_diet', 'none'],
+      ['theme', 'dark']
+    ];
+    defaults.forEach(([k, v]) => {
+      if (existingProfile[k] === undefined) {
+        profileSheet.appendRow([k, v]);
+      }
+    });
+  });
+}
+
+/**
+ * Выдача HTML-интерфейса или JSON
+ */
+function doGet(e) {
+  if (e && e.parameter && e.parameter.api === '1') {
+    const days = e.parameter.days || 90;
+    return jsonResponse(buildFullDataResponse({ daysLimit: days }));
+  }
+
+  return HtmlService.createHtmlOutputFromFile('index')
+    .setTitle('NutriCalc AI')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * Обработка прямых HTTP POST-запросов
+ */
+function doPost(e) {
+  try {
+    const raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    return jsonResponse(processPayload(JSON.parse(raw)));
+  } catch (err) {
+    return jsonResponse({ status: 'error', message: err.toString() });
+  }
+}
+
+/**
+ * Обёртки для клиентского HTML через google.script.run
+ */
+function clientGetData(optsStr) {
+  try {
+    const opts = optsStr ? (typeof optsStr === 'string' ? JSON.parse(optsStr) : optsStr) : {};
+    return JSON.stringify(buildFullDataResponse(opts));
+  } catch (err) {
+    return JSON.stringify({ status: 'error', message: err.toString() });
+  }
+}
+
+function clientPostData(payloadStr) {
+  try {
+    const payload = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
+    return JSON.stringify(processPayload(payload));
+  } catch (err) {
+    return JSON.stringify({ status: 'error', message: err.toString() });
+  }
+}
+
+/**
+ * Сборка данных с авто-проверкой структуры и умным окном выгрузки
+ */
+function buildFullDataResponse(opts) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    ensureDatabaseSchema(ss);
+
+    const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'UTC';
+    const now = new Date();
+    const serverToday = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+    const serverTime = Utilities.formatDate(now, tz, 'HH:mm');
+
+    const rawLimit = opts && opts.daysLimit !== undefined ? opts.daysLimit : 90;
+    const isAll = String(rawLimit).toLowerCase() === 'all';
+    const daysLimit = isAll ? 0 : Math.max(7, Number(rawLimit) || 90);
+
+    let cutoffStr = '';
+    if (!isAll) {
+      const cDate = new Date(now);
+      cDate.setDate(cDate.getDate() - (daysLimit - 1));
+      cutoffStr = Utilities.formatDate(cDate, tz, 'yyyy-MM-dd');
+    }
+
+    const allDiary = sheetToObjects(ensureSheet(ss, 'Diary'), tz);
+    const allWater = sheetToObjects(ensureSheet(ss, 'Water'), tz);
+    const allHealth = sheetToObjects(ensureSheet(ss, 'Health'), tz);
+    const allMedLogs = sheetToObjects(ensureSheet(ss, 'MedicationLogs'), tz);
+
+    const filterRecent = arr => {
+      if (isAll || !cutoffStr) return arr;
+      return arr.filter(r => !r.date || String(r.date) >= cutoffStr);
+    };
+
+    const diary = filterRecent(allDiary);
+    const water = filterRecent(allWater);
+    const medicationLogs = filterRecent(allMedLogs);
+    // Health отдаём целиком, пока записей <= 600, иначе за окно (и даём флаг для дозагрузки)
+    const health = (!isAll && allHealth.length > 600) ? filterRecent(allHealth) : allHealth;
+
+    const data = {
+      serverToday,
+      serverTime,
+      spreadsheetTz: tz,
+      historyMeta: {
+        daysLimit: isAll ? 'all' : daysLimit,
+        totalDiary: allDiary.length,
+        totalWater: allWater.length,
+        totalHealth: allHealth.length,
+        totalMedLogs: allMedLogs.length,
+        hasOlderData: (
+          diary.length < allDiary.length ||
+          water.length < allWater.length ||
+          health.length < allHealth.length ||
+          medicationLogs.length < allMedLogs.length
+        )
+      },
+      profile: sheetToKeyValue(ensureSheet(ss, 'Profile')),
+      diary,
+      water,
+      health,
+      medications: sheetToObjects(ensureSheet(ss, 'Medications'), tz),
+      medicationLogs,
+      recipes: sheetToObjects(ensureSheet(ss, 'Recipes'), tz),
+      mealPlan: sheetToObjects(ensureSheet(ss, 'MealPlan'), tz),
+      shoppingList: sheetToObjects(ensureSheet(ss, 'ShoppingList'), tz),
+      products: sheetToObjects(ensureSheet(ss, 'Products'), tz),
+      reports: sheetToObjects(ensureSheet(ss, 'Reports'), tz)
+    };
+    return { status: 'ok', data };
+  } catch (err) {
+    return { status: 'error', message: err.toString() };
+  }
+}
+
+/**
+ * Единый роутер действий с защитой от гонок (LockService) на все записи
+ */
+function processPayload(payload) {
+  if (!payload || !payload.action) {
+    return { status: 'error', message: 'Не указано действие (action)' };
+  }
+  const action = payload.action;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Операции без записи в таблицу (чтение / внешние запросы ИИ и фото)
+  switch (action) {
+    case 'aiQuery': {
+      const result = callGeminiResilient(payload.prompt, payload.imageBase64, payload.mimeType);
+      return { status: 'ok', data: result.data, model: result.model };
+    }
+
+    case 'findFoodImage': {
+      const url = findFoodImageUrl(payload.query || payload.title || '');
+      return { status: 'ok', data: { image_url: url } };
+    }
+
+    case 'enrichFoodImages': {
+      const queries = Array.isArray(payload.queries) ? payload.queries : [];
+      const urls = enrichFoodImagesParallel(queries);
+      return { status: 'ok', data: { urls: urls } };
+    }
+
+    case 'getHistoryChunk': {
+      const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'UTC';
+      const sheetName = payload.sheet;
+      if (!SHEETS_CONFIG[sheetName]) throw new Error('Недопустимый лист: ' + sheetName);
+      const allRows = sheetToObjects(ensureSheet(ss, sheetName), tz);
+      const days = payload.days || 'all';
+      if (String(days).toLowerCase() === 'all') {
+        return { status: 'ok', data: { sheet: sheetName, items: allRows } };
+      }
+      const cDate = new Date();
+      cDate.setDate(cDate.getDate() - (Math.max(1, Number(days)) - 1));
+      const cutoffStr = Utilities.formatDate(cDate, tz, 'yyyy-MM-dd');
+      const filtered = allRows.filter(r => !r.date || String(r.date) >= cutoffStr);
+      return { status: 'ok', data: { sheet: sheetName, items: filtered } };
+    }
+
+    case 'aiNutritionistReport': {
+      // Генерация текста идёт вне блокировки, а запись в таблицу — под блокировкой
+      const reportRow = buildNutritionistReportObject(ss, payload);
+      withScriptLock(() => {
+        const reportsSheet = ensureSheet(ss, 'Reports');
+        appendRowsIdempotent(reportsSheet, 'Reports', [reportRow]);
+      });
+      return { status: 'ok', data: reportRow };
+    }
+  }
+
+  // Операции записи в Google Таблицу — строго под LockService
+  return withScriptLock(() => {
+    if (action === 'syncBatch') {
+      const ops = Array.isArray(payload.ops) ? payload.ops : [];
+      const results = [];
+      for (let i = 0; i < ops.length; i++) {
+        const opRes = executeMutation(ss, ops[i]);
+        results.push({ index: i, ...opRes });
+      }
+      return { status: 'ok', data: { applied: results.length, results } };
+    }
+    return executeMutation(ss, payload);
+  });
+}
+
+/**
+ * Выполнение одной мутации БД (вызывается строго внутри withScriptLock)
+ */
+function executeMutation(ss, payload) {
+  const action = payload.action;
+
+  switch (action) {
+    case 'addRow': {
+      const sheet = ensureSheet(ss, payload.sheet);
+      if (!sheet) throw new Error('Лист не найден: ' + payload.sheet);
+      const added = appendRowsIdempotent(sheet, payload.sheet, [payload.item || {}]);
+      return { status: 'ok', inserted: added };
+    }
+
+    case 'addRows': {
+      const sheet = ensureSheet(ss, payload.sheet);
+      if (!sheet) throw new Error('Лист не найден: ' + payload.sheet);
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const added = appendRowsIdempotent(sheet, payload.sheet, items);
+      return { status: 'ok', inserted: added };
+    }
+
+    case 'updateRow': {
+      const sheet = ensureSheet(ss, payload.sheet);
+      if (!sheet) throw new Error('Лист не найден: ' + payload.sheet);
+      const headers = getSheetHeaders(sheet, payload.sheet);
+      const values = sheet.getDataRange().getValues();
+      const targetId = String((payload.item && payload.item.id) || '');
+      if (!targetId) return { status: 'error', message: 'Не указан id для обновления' };
+
+      for (let i = 1; i < values.length; i++) {
+        if (String(values[i][0]) === targetId) {
+          const updatedRow = headers.map((h, colIdx) =>
+            payload.item[h] !== undefined ? formatCellForWrite(h, payload.item[h]) : values[i][colIdx]
+          );
+          applyTextFormats(sheet, headers, i + 1, 1);
+          sheet.getRange(i + 1, 1, 1, headers.length).setValues([updatedRow]);
+          return { status: 'ok', updated: true };
+        }
+      }
+      // Если запись не найдена и разрешён upsert — вставляем как новую
+      if (payload.upsert !== false) {
+        appendRowsIdempotent(sheet, payload.sheet, [payload.item]);
+        return { status: 'ok', inserted: 1 };
+      }
+      return { status: 'error', message: 'Запись не найдена: ' + targetId };
+    }
+
+    case 'deleteRow': {
+      const sheet = ensureSheet(ss, payload.sheet);
+      if (sheet && payload.id !== undefined) {
+        deleteRowById(sheet, payload.id);
+      }
+      return { status: 'ok' };
+    }
+
+    case 'toggleShopping': {
+      const sheet = ensureSheet(ss, 'ShoppingList');
+      const headers = getSheetHeaders(sheet, 'ShoppingList');
+      const checkedCol = headers.indexOf('checked') + 1;
+      if (checkedCol > 0 && sheet.getLastRow() > 1) {
+        const values = sheet.getDataRange().getValues();
+        for (let i = 1; i < values.length; i++) {
+          if (String(values[i][0]) === String(payload.id)) {
+            sheet.getRange(i + 1, checkedCol).setValue(payload.checked ? 'TRUE' : 'FALSE');
+            break;
+          }
+        }
+      }
+      return { status: 'ok' };
+    }
+
+    case 'clearCheckedShopping': {
+      const sheet = ensureSheet(ss, 'ShoppingList');
+      if (sheet.getLastRow() > 1) {
+        const headers = getSheetHeaders(sheet, 'ShoppingList');
+        const checkedIdx = headers.indexOf('checked');
+        if (checkedIdx !== -1) {
+          const values = sheet.getDataRange().getValues();
+          for (let i = values.length - 1; i >= 1; i--) {
+            if (String(values[i][checkedIdx]).toUpperCase() === 'TRUE') {
+              sheet.deleteRow(i + 1);
+            }
+          }
+        }
+      }
+      return { status: 'ok' };
+    }
+
+    case 'replaceSheet': {
+      const sheet = ensureSheet(ss, payload.sheet);
+      if (!sheet) throw new Error('Лист не найден: ' + payload.sheet);
+      const headers = SHEETS_CONFIG[payload.sheet] || getSheetHeaders(sheet, payload.sheet);
+      const items = Array.isArray(payload.items) ? payload.items : [];
+
+      sheet.clearContents();
+      sheet.appendRow(headers);
+      sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+
+      if (items.length > 0) {
+        const rows = items.map(item => headers.map(h => formatCellForWrite(h, item[h])));
+        applyTextFormats(sheet, headers, 2, rows.length);
+        sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+      }
+      return { status: 'ok' };
+    }
+
+    case 'saveProfile': {
+      const sheet = ensureSheet(ss, 'Profile');
+      sheet.clearContents();
+      sheet.appendRow(['key', 'value']);
+      sheet.getRange(1, 1, 1, 2).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+      const entries = Object.entries(payload.profile || {});
+      if (entries.length > 0) {
+        sheet.getRange(2, 1, entries.length, 2).setValues(entries);
+      }
+      return { status: 'ok' };
+    }
+
+    default:
+      return { status: 'error', message: 'Неизвестное действие: ' + action };
+  }
+}
+
+/**
+ * Пакетная идемпотентная вставка строк (исключает дубли по id при повторной оффлайн-синхронизации)
+ */
+function appendRowsIdempotent(sheet, sheetKey, items) {
+  if (!items || !items.length) return 0;
+  const headers = getSheetHeaders(sheet, sheetKey);
+  const idColIdx = headers.indexOf('id');
+
+  const existingIds = {};
+  if (idColIdx !== -1 && sheet.getLastRow() > 1) {
+    const idVals = sheet.getRange(2, idColIdx + 1, sheet.getLastRow() - 1, 1).getValues();
+    for (let i = 0; i < idVals.length; i++) {
+      const v = String(idVals[i][0] || '').trim();
+      if (v) existingIds[v] = true;
+    }
+  }
+
+  const toInsert = [];
+  items.forEach(item => {
+    if (!item) return;
+    const itemId = item.id !== undefined ? String(item.id).trim() : '';
+    if (itemId && existingIds[itemId]) return; // Уже сохранено
+    if (itemId) existingIds[itemId] = true;
+    toInsert.push(headers.map(h => formatCellForWrite(h, item[h])));
+  });
+
+  if (!toInsert.length) return 0;
+
+  const startRow = sheet.getLastRow() + 1;
+  applyTextFormats(sheet, headers, startRow, toInsert.length);
+  sheet.getRange(startRow, 1, toInsert.length, headers.length).setValues(toInsert);
+  return toInsert.length;
+}
+
+function applyTextFormats(sheet, headers, startRow, numRows) {
+  headers.forEach((h, idx) => {
+    if (TEXT_FORMAT_HEADERS.indexOf(h) !== -1) {
+      sheet.getRange(startRow, idx + 1, numRows, 1).setNumberFormat('@');
+    }
+  });
+}
+
+/**
+ * Генерация заключения диетолога (без блокировки таблицы на время запроса к ИИ)
+ */
+function buildNutritionistReportObject(ss, payload) {
+  ensureDatabaseSchema(ss);
+  const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'UTC';
+  const period = payload.period === 'month' ? 'month' : 'week';
+  const daysCount = period === 'month' ? 30 : 7;
+
+  const today = new Date();
+  const dateSet = {};
+  for (let i = daysCount - 1; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    dateSet[Utilities.formatDate(d, tz, 'yyyy-MM-dd')] = true;
+  }
+
+  const profile = sheetToKeyValue(ensureSheet(ss, 'Profile'));
+  const diary = sheetToObjects(ensureSheet(ss, 'Diary'), tz).filter(r => dateSet[r.date]);
+  const water = sheetToObjects(ensureSheet(ss, 'Water'), tz).filter(r => dateSet[r.date]);
+  const health = sheetToObjects(ensureSheet(ss, 'Health'), tz).filter(r => dateSet[r.date]);
+  const medLogs = sheetToObjects(ensureSheet(ss, 'MedicationLogs'), tz).filter(r => dateSet[r.date]);
+
+  const activeFoodDays = {};
+  diary.forEach(d => { if (d.date) activeFoodDays[d.date] = true; });
+  const activeCount = Math.max(1, Object.keys(activeFoodDays).length);
+
+  const sumField = (arr, k) => arr.reduce((acc, it) => acc + (Number(it[k]) || 0), 0);
+  const avgKcal = Math.round(sumField(diary, 'kcal') / activeCount);
+  const avgP = Math.round(sumField(diary, 'protein') / activeCount);
+  const avgF = Math.round(sumField(diary, 'fat') / activeCount);
+  const avgC = Math.round(sumField(diary, 'carbs') / activeCount);
+  const avgSugar = Math.round(sumField(diary, 'sugar') / activeCount);
+  const avgSodium = Math.round(sumField(diary, 'sodium') / activeCount);
+
+  const waterDays = {};
+  water.forEach(w => { if (w.date) waterDays[w.date] = true; });
+  const avgWater = Math.round(sumField(water, 'ml') / Math.max(1, Object.keys(waterDays).length));
+
+  const microsSummary = {};
+  const deficitNames = [];
+  MICRO_NORMS.forEach(m => {
+    const avgVal = Number((sumField(diary, m.key) / activeCount).toFixed(2));
+    const pct = Math.round((avgVal / m.goal) * 100);
+    microsSummary[m.label] = `${avgVal}/${m.goal} ${m.unit} (${pct}%)`;
+    if (pct < 75) {
+      deficitNames.push(`${m.label} (${pct}%)`);
+    }
+  });
+
+  const healthSummary = {
+    records_count: health.length,
+    avg_steps: avgNumericField(health, 'steps'),
+    avg_blood_sugar: avgNumericField(health, 'blood_sugar'),
+    avg_bp_sys: avgNumericField(health, 'bp_sys'),
+    avg_bp_dia: avgNumericField(health, 'bp_dia'),
+    weights: health.filter(h => Number(h.weight) > 0).map(h => ({ date: h.date, weight: Number(h.weight) })),
+    waist_values: health.filter(h => Number(h.waist) > 0).map(h => Number(h.waist)),
+    medications_taken: medLogs.filter(m => m.status === 'taken').length,
+    medications_skipped: medLogs.filter(m => m.status === 'skipped').length
+  };
+
+  const dietKey = String(profile.pevzner_diet || 'none');
+  const dietDesc = PEVZNER_DIETS[dietKey] || PEVZNER_DIETS['none'];
+
+  const prompt = `Ты опытный клинический врач-диетолог и нутрициолог. Составь персональное профессиональное заключение по итогам ${period === 'month' ? 'месяца (30 дней)' : 'недели (7 дней)'} на русском языке.
+
+Профиль пациента:
+- Пол: ${profile.gender || 'male'}, возраст: ${profile.age || 30}, рост: ${profile.height || 178} см, вес: ${profile.weight || 75} кг
+- Цель: ${profile.goal || 'maintain'}, норма: ${profile.kcal_goal || 2365} ккал (Б ${profile.protein_goal || 177}г, Ж ${profile.fat_goal || 79}г, У ${profile.carbs_goal || 237}г), вода ${profile.water_goal || 2200} мл
+- Назначенная диета по М. И. Певзнеру: ${dietDesc}
+
+Фактическое питание (активных дней с записями: ${Object.keys(activeFoodDays).length} из ${daysCount}):
+- Среднесуточные КБЖУ: ${avgKcal} ккал, Белки ${avgP} г, Жиры ${avgF} г, Углеводы ${avgC} г, Сахар ~${avgSugar} г, Натрий ~${avgSodium} мг
+- Средняя вода: ${avgWater} мл/день
+- Витамины и минералы (среднее в сутки от нормы): ${JSON.stringify(microsSummary)}
+
+Показатели здоровья (шаги, глюкоза крови, давление, вес, замеры, приём препаратов):
+${JSON.stringify(healthSummary)}
+
+Проанализируй баланс макро- и микронутриентов, питьевой режим, динамику давления/сахара/тела, дисциплину приёма препаратов и соответствие диете Певзнера. Если данных по какому-то параметру мало — корректно укажи это без выдумывания цифр.
+Верни строго JSON:
+{
+  "score": 82,
+  "title": "Заключение диетолога за ${period === 'month' ? 'месяц' : 'неделю'}",
+  "overall_assessment": "Развёрнутый, но понятный абзац с общим выводом и оценкой прогресса (3-5 предложений)",
+  "macro_balance_comment": "Анализ калорийности, белка, жиров, углеводов и воды",
+  "pevzner_compliance": "Оценка соблюдения выбранного лечебного стола (или общих принципов здорового питания)",
+  "health_dynamics_comment": "Комментарий по шагам, сахару в крови, давлению, весу, замерам тела и приёму препаратов",
+  "recommendations": [
+    "Конкретная рекомендация 1 (какие продукты добавить)",
+    "Конкретная рекомендация 2",
+    "Конкретная рекомендация 3"
+  ],
+  "deficits": ${JSON.stringify(deficitNames.slice(0, 6))}
+}`;
+
+  const aiRes = callGeminiResilient(prompt, null, null);
+  const r = aiRes.data || {};
+  const createdAtDate = Utilities.formatDate(today, tz, 'yyyy-MM-dd');
+  const fullSummary = [
+    r.overall_assessment || '',
+    r.macro_balance_comment ? '\n\n📊 КБЖУ и вода: ' + r.macro_balance_comment : '',
+    r.pevzner_compliance ? '\n\n🍽️ Режим питания (Певзнер): ' + r.pevzner_compliance : '',
+    r.health_dynamics_comment ? '\n\n❤️ Показатели здоровья: ' + r.health_dynamics_comment : ''
+  ].join('');
+
+  const safeScore = Math.max(0, Math.min(100, Math.round(Number(r.score) || 75)));
+  const safeRecs = Array.isArray(r.recommendations) ? r.recommendations.map(String) : [];
+  const safeDefs = Array.isArray(r.deficits) ? r.deficits.map(String) : deficitNames.slice(0, 6);
+
+  return {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    date: createdAtDate,
+    period: period,
+    score: safeScore,
+    title: String(r.title || (period === 'month' ? 'Заключение диетолога за месяц' : 'Заключение диетолога за неделю')),
+    summary_text: fullSummary.trim(),
+    recommendations_json: JSON.stringify(safeRecs),
+    deficits_json: JSON.stringify(safeDefs)
+  };
+}
+
+function avgNumericField(arr, key) {
+  const vals = arr.map(x => Number(x[key])).filter(v => !isNaN(v) && v > 0);
+  if (!vals.length) return null;
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  return Number(avg.toFixed(1));
+}
+
+/**
+ * Параллельный поиск фотографий блюд + кеширование в CacheService (6 часов)
+ */
+function enrichFoodImagesParallel(rawQueries) {
+  const queries = (rawQueries || []).map(q => String(q || '').trim());
+  if (!queries.length) return [];
+
+  const cache = CacheService.getScriptCache();
+  const uaHeaders = { 'User-Agent': 'NutriCalcAI/3.0 (GoogleAppsScript)' };
+  const results = new Array(queries.length).fill('');
+  const missingIndices = [];
+
+  const makeCacheKey = q => 'img_v1_' + Utilities.base64EncodeWebSafe(q.toLowerCase()).slice(0, 120);
+
+  // 0. Проверка кеша
+  queries.forEach((q, idx) => {
+    if (!q) return;
+    try {
+      const cached = cache.get(makeCacheKey(q));
+      if (cached !== null) {
+        results[idx] = cached;
+        return;
+      }
+    } catch (e) {}
+    missingIndices.push(idx);
+  });
+
+  if (!missingIndices.length) return results;
+
+  // 1. Параллельный запрос в TheMealDB
+  try {
+    const tmdbReqs = missingIndices.map(idx => {
+      const words = queries[idx].split(/\s+/).filter(Boolean);
+      const term = words.slice(0, 2).join(' ');
+      return {
+        url: `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(term)}`,
+        method: 'get',
+        muteHttpExceptions: true
+      };
+    });
+    const tmdbResps = UrlFetchApp.fetchAll(tmdbReqs);
+    tmdbResps.forEach((resp, pos) => {
+      const idx = missingIndices[pos];
+      try {
+        if (resp.getResponseCode() === 200) {
+          const json = JSON.parse(resp.getContentText());
+          const url = json.meals && json.meals[0] && json.meals[0].strMealThumb;
+          if (url) results[idx] = url;
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
+
+  // 2. Параллельный запрос в Wikipedia для оставшихся
+  const stillMissing1 = missingIndices.filter(idx => !results[idx]);
+  if (stillMissing1.length) {
+    try {
+      const wikiReqs = stillMissing1.map(idx => {
+        const q = queries[idx];
+        const lang = /[а-яА-ЯёЁ]/.test(q) ? 'ru' : 'en';
+        return {
+          url: `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=4&prop=pageimages&piprop=thumbnail&pithumbsize=640&format=json`,
+          method: 'get',
+          headers: uaHeaders,
+          muteHttpExceptions: true
+        };
+      });
+      const wikiResps = UrlFetchApp.fetchAll(wikiReqs);
+      wikiResps.forEach((resp, pos) => {
+        const idx = stillMissing1[pos];
+        try {
+          if (resp.getResponseCode() === 200) {
+            const json = JSON.parse(resp.getContentText());
+            const pages = json.query && json.query.pages ? Object.values(json.query.pages) : [];
+            for (let p = 0; p < pages.length; p++) {
+              const thumb = pages[p].thumbnail && pages[p].thumbnail.source;
+              if (thumb && !/\.svg/i.test(thumb)) {
+                results[idx] = thumb;
+                break;
+              }
+            }
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+
+  // 3. Параллельный запрос в Wikimedia Commons для оставшихся
+  const stillMissing2 = missingIndices.filter(idx => !results[idx]);
+  if (stillMissing2.length) {
+    try {
+      const commonsReqs = stillMissing2.map(idx => ({
+        url: `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent('filetype:bitmap ' + queries[idx])}&gsrlimit=4&prop=imageinfo&iiprop=url|mime&iiurlwidth=640&format=json`,
+        method: 'get',
+        headers: uaHeaders,
+        muteHttpExceptions: true
+      }));
+      const cResps = UrlFetchApp.fetchAll(commonsReqs);
+      cResps.forEach((resp, pos) => {
+        const idx = stillMissing2[pos];
+        try {
+          if (resp.getResponseCode() === 200) {
+            const cJson = JSON.parse(resp.getContentText());
+            const pages = cJson.query && cJson.query.pages ? Object.values(cJson.query.pages) : [];
+            for (let p = 0; p < pages.length; p++) {
+              const info = pages[p].imageinfo && pages[p].imageinfo[0];
+              if (info && (info.mime === 'image/jpeg' || info.mime === 'image/png')) {
+                results[idx] = info.thumburl || info.url || '';
+                break;
+              }
+            }
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+
+  // Сохранение найденных URL в кеш на 6 часов
+  try {
+    const toCache = {};
+    missingIndices.forEach(idx => {
+      if (results[idx]) {
+        toCache[makeCacheKey(queries[idx])] = results[idx];
+      }
+    });
+    if (Object.keys(toCache).length) {
+      cache.putAll(toCache, 21600);
+    }
+  } catch (e) {}
+
+  return results;
+}
+
+function findFoodImageUrl(rawQuery) {
+  const res = enrichFoodImagesParallel([rawQuery]);
+  return res[0] || '';
+}
+
+/**
+ * Извлечение валидного JSON даже если модель добавила обрамляющий текст
+ */
+function parseGeminiJsonSafe(rawText) {
+  const cleaned = String(rawText || '{}')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (e) {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error('Некорректный JSON от ИИ: ' + e.message);
+  }
+}
+
+/**
+ * Безотказный каскадный запрос к Gemini API
+ */
+function callGeminiResilient(promptText, imageBase64, mimeType) {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = props.getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    throw new Error('Не задан GEMINI_API_KEY в Свойствах скрипта');
+  }
+
+  const lastGoodModel = props.getProperty('GEMINI_LAST_GOOD_MODEL');
+  const queue = [];
+  if (lastGoodModel) queue.push(lastGoodModel);
+  GEMINI_FALLBACK_MODELS.forEach(m => {
+    if (queue.indexOf(m) === -1) queue.push(m);
+  });
+
+  try {
+    const listResp = UrlFetchApp.fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+      muteHttpExceptions: true
+    });
+    if (listResp.getResponseCode() === 200) {
+      const listData = JSON.parse(listResp.getContentText());
+      (listData.models || []).forEach(m => {
+        const name = (m.name || '').replace('models/', '');
+        if (
+          name.indexOf('gemini') !== -1 &&
+          name.indexOf('flash') !== -1 &&
+          name.indexOf('embedding') === -1 &&
+          name.indexOf('tts') === -1 &&
+          name.indexOf('audio') === -1 &&
+          name.indexOf('image') === -1 &&
+          (m.supportedGenerationMethods || []).indexOf('generateContent') !== -1 &&
+          queue.indexOf(name) === -1
+        ) {
+          queue.push(name);
+        }
+      });
+    }
+  } catch (e) {}
+
+  const parts = [{ text: promptText }];
+  if (imageBase64) {
+    parts.push({
+      inline_data: {
+        mime_type: mimeType || 'image/jpeg',
+        data: imageBase64
+      }
+    });
+  }
+
+  const requestBody = JSON.stringify({
+    contents: [{ parts: parts }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.25
+    }
+  });
+
+  let lastError = 'Нет ответа от Gemini API';
+
+  for (let i = 0; i < queue.length; i++) {
+    const modelName = queue[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    let response = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: requestBody,
+      muteHttpExceptions: true
+    });
+
+    if (response.getResponseCode() === 503) {
+      Utilities.sleep(2000);
+      response = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: requestBody,
+        muteHttpExceptions: true
+      });
+    }
+
+    const code = response.getResponseCode();
+    const text = response.getContentText();
+
+    if (code === 200) {
+      const parsed = JSON.parse(text);
+      const rawText = parsed.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const dataObj = parseGeminiJsonSafe(rawText);
+      props.setProperty('GEMINI_LAST_GOOD_MODEL', modelName);
+      return { data: dataObj, model: modelName };
+    }
+
+    lastError = `${modelName} (${code}): ${text}`;
+    if (code === 400 && text.indexOf('API_KEY_INVALID') !== -1) {
+      throw new Error('Неверный GEMINI_API_KEY в Свойствах скрипта');
+    }
+    Utilities.sleep(500);
+  }
+
+  throw new Error('Все резервные модели ИИ недоступны. Последняя ошибка: ' + lastError);
+}
+
+// --- Вспомогательные функции нормализации данных ---
+
+function getSheetHeaders(sheet, fallbackKey) {
+  if (sheet.getLastColumn() > 0) {
+    return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+  }
+  return SHEETS_CONFIG[fallbackKey] || [];
+}
+
+function formatCellForWrite(header, val) {
+  if (val === undefined || val === null) return '';
+  if (TEXT_FORMAT_HEADERS.indexOf(header) !== -1) {
+    return String(val);
+  }
+  return val;
+}
+
+function normalizeCellValue(header, val, tz) {
+  if (val === null || val === undefined) return '';
+  if (val instanceof Date) {
+    if (DATE_HEADERS.indexOf(header) !== -1) {
+      return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+    }
+    if (TIME_HEADERS.indexOf(header) !== -1) {
+      return Utilities.formatDate(val, tz, 'HH:mm');
+    }
+    return Utilities.formatDate(val, tz, 'yyyy-MM-dd HH:mm');
+  }
+  if (DATE_HEADERS.indexOf(header) !== -1) {
+    const s = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  }
+  return val;
+}
+
+function sheetToObjects(sheet, tz) {
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(h => String(h).trim());
+  return values.slice(1)
+    .filter(row => row.some(cell => cell !== '' && cell !== null))
+    .map(row => {
+      const obj = {};
+      headers.forEach((h, i) => {
+        obj[h] = normalizeCellValue(h, row[i], tz);
+      });
+      return obj;
+    });
+}
+
+function sheetToKeyValue(sheet) {
+  if (!sheet || sheet.getLastRow() <= 1) return {};
+  const values = sheet.getDataRange().getValues();
+  const obj = {};
+  values.slice(1).forEach(row => {
+    if (row[0]) obj[String(row[0])] = row[1];
+  });
+  return obj;
+}
+
+function deleteRowById(sheet, id) {
+  const values = sheet.getDataRange().getValues();
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(id)) {
+      sheet.deleteRow(i + 1);
+      return;
+    }
+  }
+}
+
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
