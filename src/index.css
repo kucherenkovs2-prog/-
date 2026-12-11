@@ -27,9 +27,33 @@ html.dark {
     font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--bg-base);
     color: var(--text-main);
+    width: 100%;
+    min-width: 320px;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
     transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  #root {
+    width: 100%;
+    min-width: 0;
+  }
+
+  input,
+  select,
+  textarea {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  svg,
+  img {
+    max-width: 100%;
   }
 
   h1,
@@ -78,6 +102,8 @@ html.dark .glass-macro {
   background-color: var(--bg-card);
   border: 1px solid var(--border-card);
   border-radius: 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .app-surface-subtle {
@@ -148,38 +174,78 @@ html.dark input[type="range"] {
 #doctorPrintArea {
   display: none;
 }
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
 @media print {
+  html,
+  body,
+  #root {
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
   body {
     background: #ffffff !important;
     color: #0f172a !important;
     padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
+
   body > *:not(#root) {
     display: none !important;
   }
+
+  #root {
+    display: block !important;
+  }
+
   #root > *:not(#doctorPrintArea) {
     display: none !important;
   }
+
   #doctorPrintArea {
     display: block !important;
     color: #0f172a;
-    padding: 16px;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: Arial, sans-serif;
+    overflow-wrap: anywhere;
   }
+
   #doctorPrintArea table {
     width: 100%;
     border-collapse: collapse;
     margin-top: 8px;
     font-size: 11px;
+    break-inside: auto;
   }
+
   #doctorPrintArea th,
   #doctorPrintArea td {
     border: 1px solid #cbd5e1;
     padding: 5px 7px;
     text-align: left;
+    overflow-wrap: anywhere;
   }
+
   #doctorPrintArea th {
     background: #f1f5f9;
     font-weight: 700;
+  }
+
+  #doctorPrintArea tr,
+  #doctorPrintArea h2 {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

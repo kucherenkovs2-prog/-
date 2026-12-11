@@ -558,11 +558,11 @@ export const PlanTab: React.FC<Props> = ({
           {/* Action & Settings Card */}
           <div className="app-card p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs">
+              <div className="min-w-0 flex-1 text-xs">
                 <div className="font-extrabold text-slate-900 dark:text-white">
                   Семья: {p.family_size || 1} чел. · {dietObj.short}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-md">
+                <div className="max-w-md break-words text-[11px] text-slate-500 dark:text-slate-400">
                   {p.family_preferences}
                 </div>
               </div>

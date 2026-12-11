@@ -129,6 +129,34 @@ export default function App() {
     [],
   );
 
+  const handlePrintDoctorReport = useCallback(() => {
+    if (!document.getElementById('doctorPrintArea')) {
+      showToast('Не удалось подготовить отчёт для печати', 'error');
+      return;
+    }
+    if (typeof window.print !== 'function') {
+      showToast('Этот браузер не поддерживает печать', 'error');
+      return;
+    }
+
+    const previousTitle = document.title;
+    const restoreTitle = () => {
+      document.title = previousTitle;
+    };
+    document.title = 'Медицинский дневник пациента';
+    window.addEventListener('afterprint', restoreTitle, {once: true});
+    try {
+      window.print();
+    } catch (error: unknown) {
+      window.removeEventListener('afterprint', restoreTitle);
+      restoreTitle();
+      showToast(
+        error instanceof Error ? error.message : 'Не удалось открыть окно печати',
+        'error',
+      );
+    }
+  }, [showToast]);
+
   const queueAndSync = useCallback(
     (ops: GasMutationOp[]) => {
       if (!gasUrl || !ops.length) return;
@@ -825,7 +853,7 @@ export default function App() {
             onAddHealthEntry={handleAddHealthEntry}
             onImportHealthEntries={handleImportHealthEntries}
             onDeleteHealthEntry={handleDeleteHealthEntry}
-            onPrintDoctorReport={() => window.print()}
+            onPrintDoctorReport={handlePrintDoctorReport}
             onShowToast={showToast}
           />
         )}
@@ -834,7 +862,7 @@ export default function App() {
           <AnalyticsTab
             state={state}
             onToggleTheme={handleToggleTheme}
-            onPrintDoctorReport={() => window.print()}
+            onPrintDoctorReport={handlePrintDoctorReport}
             onAddReport={handleAddReport}
             onShowToast={showToast}
           />

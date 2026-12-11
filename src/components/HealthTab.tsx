@@ -303,8 +303,8 @@ export const HealthTab: React.FC<Props> = ({
 
   return (
     <section className="max-w-5xl mx-auto w-full px-4 safe-top space-y-4 pb-6">
-      <div className="flex items-center justify-between pt-2 gap-2">
-        <div>
+      <div className="flex flex-wrap items-center justify-between pt-2 gap-2">
+        <div className="min-w-0">
           <h1 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
             Здоровье
           </h1>
@@ -312,7 +312,7 @@ export const HealthTab: React.FC<Props> = ({
             Давление · глюкоза · тело · «Здоровье»
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
           <button
             onClick={() => setShowHealthSyncModal(true)}
             className="min-h-[40px] px-3 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-[#69e761] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap"

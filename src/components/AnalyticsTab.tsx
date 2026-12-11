@@ -171,7 +171,7 @@ export const AnalyticsTab: React.FC<Props> = ({
 
   return (
     <section className="max-w-5xl mx-auto w-full px-4 safe-top space-y-4 pb-6">
-      <div className="flex items-center justify-between pt-2 gap-2">
+      <div className="flex flex-wrap items-center justify-between pt-2 gap-2">
         <div className="flex items-center gap-2">
           <h1 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
             Прогресс
@@ -191,7 +191,7 @@ export const AnalyticsTab: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="flex app-card p-1 text-xs font-bold">
+        <div className="ml-auto flex app-card p-1 text-xs font-bold">
           {[
             {k: 'day' as AnalyticsPeriod, l: 'День'},
             {k: 'week' as AnalyticsPeriod, l: 'Неделя'},

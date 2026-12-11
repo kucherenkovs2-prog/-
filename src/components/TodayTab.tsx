@@ -133,7 +133,7 @@ export const TodayTab: React.FC<Props> = ({
       <div className="hero-gradient safe-top px-4 pb-6">
         <div className="max-w-5xl mx-auto space-y-4">
           {/* Top bar */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src="./icon.svg"
@@ -145,7 +145,7 @@ export const TodayTab: React.FC<Props> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
               <PWAInstallButton variant="header" />
               <button
                 onClick={onCloudSync}
