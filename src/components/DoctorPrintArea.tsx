@@ -1,4 +1,5 @@
 import React from 'react';
+import {MEALS_ORDER} from '../constants';
 import {AppState} from '../types';
 import {getPevznerObj, getTodayStr, normalizeDateStr} from '../utils/storage';
 
@@ -22,7 +23,35 @@ export const DoctorPrintArea: React.FC<Props> = ({state}) => {
   const logs30 = state.medicationLogs.filter((l) => normalizeDateStr(l.date) >= cutoffStr);
   const taken30 = logs30.filter((l) => l.status === 'taken').length;
   const skipped30 = logs30.filter((l) => l.status === 'skipped').length;
-  const latestRep = state.reports[state.reports.length - 1];
+  const nutritionDiary30 = state.diary
+    .filter(
+      (entry) =>
+        normalizeDateStr(entry.date) >= cutoffStr &&
+        entry.entry_kind !== 'vitamin' &&
+        entry.meal_type !== 'Витамины',
+    )
+    .sort((a, b) => {
+      const dateOrder = normalizeDateStr(a.date).localeCompare(normalizeDateStr(b.date));
+      if (dateOrder !== 0) return dateOrder;
+
+      const mealA = a.meal_type || 'Перекус';
+      const mealB = b.meal_type || 'Перекус';
+      const orderA = MEALS_ORDER.indexOf(mealA);
+      const orderB = MEALS_ORDER.indexOf(mealB);
+      const mealOrder =
+        (orderA === -1 ? MEALS_ORDER.length : orderA) -
+        (orderB === -1 ? MEALS_ORDER.length : orderB);
+      if (mealOrder !== 0) return mealOrder;
+      return a.time.localeCompare(b.time);
+    });
+  const nutritionByDate = new Map<string, typeof nutritionDiary30>();
+  nutritionDiary30.forEach((entry) => {
+    const date = normalizeDateStr(entry.date);
+    nutritionByDate.set(date, [...(nutritionByDate.get(date) || []), entry]);
+  });
+  const periodKcal = Math.round(
+    nutritionDiary30.reduce((sum, entry) => sum + (Number(entry.kcal) || 0), 0),
+  );
 
   const avgSys = bp30.length ? Math.round(bp30.reduce((s, x) => s + Number(x.bp_sys), 0) / bp30.length) : '—';
   const avgDia = bp30.length ? Math.round(bp30.reduce((s, x) => s + Number(x.bp_dia), 0) / bp30.length) : '—';
@@ -155,15 +184,56 @@ export const DoctorPrintArea: React.FC<Props> = ({state}) => {
         <p className="text-[11px] text-slate-500">Нет замеров глюкозы.</p>
       )}
 
-      {latestRep && (
-        <>
-          <h2 className="text-xs font-bold mt-4 mb-1">
-            4. Последнее заключение по питанию ({normalizeDateStr(latestRep.date)}, {latestRep.score}/100)
-          </h2>
-          <div className="text-[11px] whitespace-pre-line border border-slate-300 p-2 rounded">
-            {latestRep.summary_text}
-          </div>
-        </>
+      <h2 className="text-xs font-bold mt-4 mb-1">4. Дневник питания за 30 дней</h2>
+      {nutritionDiary30.length ? (
+        <table>
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Приём пищи</th>
+              <th>Продукт / блюдо</th>
+              <th>Количество</th>
+              <th>Ккал</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...nutritionByDate.entries()].map(([date, entries]) => (
+              <React.Fragment key={date}>
+                {entries.map((entry) => (
+                  <tr key={entry.id}>
+                    <td>{date}</td>
+                    <td>{entry.meal_type || 'Перекус'}</td>
+                    <td>{entry.name}</td>
+                    <td>{entry.grams} г</td>
+                    <td>{Math.round(Number(entry.kcal) || 0)}</td>
+                  </tr>
+                ))}
+                <tr key={`${date}-total`}>
+                  <td colSpan={4}>
+                    <b>Итого за день</b>
+                  </td>
+                  <td>
+                    <b>
+                      {Math.round(
+                        entries.reduce((sum, entry) => sum + (Number(entry.kcal) || 0), 0),
+                      )}
+                    </b>
+                  </td>
+                </tr>
+              </React.Fragment>
+            ))}
+            <tr>
+              <td colSpan={4}>
+                <b>Итого за период</b>
+              </td>
+              <td>
+                <b>{periodKcal}</b>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-[11px] text-slate-500">Нет записей о питании за последние 30 дней.</p>
       )}
     </div>
   );
